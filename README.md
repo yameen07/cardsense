@@ -2,6 +2,14 @@
 
 A React Native Android app with a native Kotlin module that parses real-world Indian bank SMS messages into structured credit-card transaction data.
 
+## Screenshots
+
+| Summary & Results                        | Included Transaction Detail                      | Excluded SMS Detail                              |
+| ---------------------------------------- | ------------------------------------------------ | ------------------------------------------------ |
+| ![Summary](screenshots/Screenshot_1.png) | ![Included Detail](screenshots/Screenshot_2.png) | ![Excluded Detail](screenshots/Screenshot_3.png) |
+
+---
+
 ## How to Run
 
 ### Prerequisites
@@ -72,6 +80,7 @@ The native module uses the legacy `ReactContextBaseJavaModule` bridge API, as sp
 The parser uses a two-phase pipeline:
 
 **Phase 1 - Classification (`SmsClassifier`)**
+
 - First checks for malformed SMS (< 20 chars -> `MALFORMED_SMS`).
 - Runs through `ExclusionRules` - a config-driven list of reason+pattern pairs. If any pattern matches, the SMS is excluded immediately with that reason.
 - Then checks for credit card indicators (`Credit Card`, `Avl Limit`, `BLOCK CC`) and spend indicators (`spent`, `debited`).
@@ -79,6 +88,7 @@ The parser uses a two-phase pipeline:
 - If no clear credit card signal exists, falls back to `LOW_CONFIDENCE` exclusion.
 
 **Phase 2 - Extraction (`TransactionExtractor`)**
+
 - Only runs for INCLUDED SMS.
 - Extracts: amount+currency (via `CurrencyConfig`), bank (via `BankConfig`), card last four, merchant, date, transaction type.
 - If extraction fails (no amount found), the SMS is downgraded to `MALFORMED_SMS` exclusion.
@@ -180,9 +190,9 @@ Malformed messages (truncated, too short, unparseable) are excluded with confide
 
 ## Samples I Struggled With
 
-### Sample 1 - HDFC A/C *4521 to BIGBASKET
+### Sample 1 - HDFC A/C \*4521 to BIGBASKET
 
-This SMS uses "A/C *4521" (account format) rather than "Credit Card xx5678". The only CC indicator is the footer "SMS BLOCK CC to ... to block CC". The same account number 4521 appears in savings-related SMS (samples 4, 11, 16, 20, 23, 24).
+This SMS uses "A/C \*4521" (account format) rather than "Credit Card xx5678". The only CC indicator is the footer "SMS BLOCK CC to ... to block CC". The same account number 4521 appears in savings-related SMS (samples 4, 11, 16, 20, 23, 24).
 
 My parser includes it at 88% confidence because "BLOCK CC" is a genuine HDFC CC footer (debit cards use "BLOCK DC"). Processing each SMS independently, the parser can't cross-reference that 4521 is also a savings account. I chose to trust the "BLOCK CC" signal rather than penalize for the "A/C" format.
 
@@ -194,7 +204,7 @@ This says "Axis Bank Card" without the word "Credit". The parser includes it at 
 
 ### Sample 1 vs Sample 6 - Same Bank, Different Card Types
 
-Sample 1 (A/C *4521, BLOCK CC footer -> included) vs Sample 6 (explicitly "Debit Card" -> excluded) illustrates why explicit keywords matter more than format patterns. The word "Debit Card" in sample 6 triggers a high-confidence exclusion, while sample 1's ambiguous "A/C" format falls through to CC indicators.
+Sample 1 (A/C \*4521, BLOCK CC footer -> included) vs Sample 6 (explicitly "Debit Card" -> excluded) illustrates why explicit keywords matter more than format patterns. The word "Debit Card" in sample 6 triggers a high-confidence exclusion, while sample 1's ambiguous "A/C" format falls through to CC indicators.
 
 ### Sample 9 - BOBCARD One
 
@@ -245,18 +255,21 @@ Deduplication is critical because SMS providers can deliver duplicates, and the 
 For real-time notifications within 30 seconds of SMS arrival, the most reliable path is a `BroadcastReceiver` registered for `android.provider.Telephony.SMS_RECEIVED` in the manifest. This is delivered even when the app is not running, with priority ordering to ensure the app receives it before other SMS apps.
 
 The `BroadcastReceiver` would:
+
 1. Extract the SMS text from the intent extras.
 2. Run the Kotlin parser synchronously (parsing is sub-millisecond).
 3. If it's a credit card transaction, post a notification immediately.
 4. Enqueue a `WorkManager` one-time task to persist the result and update UI state.
 
 **Why `BroadcastReceiver` wins for the 30-second budget:**
+
 - `BroadcastReceiver` fires within seconds of SMS delivery - well within budget.
 - `ContentObserver` requires a running process and polls; unreliable when the app is killed.
 - `WorkManager` has a minimum 15-minute interval for periodic work and no real-time guarantee for one-time work.
 - `AlarmManager` with `setExactAndAllowWhileIdle` could work as a fallback but adds complexity.
 
 **What cannot reliably meet 30 seconds:**
+
 - `WorkManager` periodic tasks (15-minute minimum interval).
 - `JobScheduler` (batched, no real-time guarantee).
 - `ContentObserver` without a foreground service (process death kills the observer).
@@ -276,22 +289,26 @@ On app restart, a one-time sync job queries `content://sms/inbox` for any SMS re
 Indian Android devices are overwhelmingly Xiaomi/MIUI, Realme, OPPO/ColorOS, Vivo/FuntouchOS, and OnePlus/OxygenOS. These OEMs aggressively kill background processes beyond stock Android's Doze mode:
 
 **Xiaomi / MIUI / HyperOS:**
+
 - Has its own "Battery Saver" that kills apps not in the MIUI whitelist.
 - Requires users to enable "Autostart" permission AND lock the app in recents AND disable "Battery Saver" for the app.
 - MIUI may silently revoke autostart permission after updates.
 - The app needs to detect MIUI (via `ro.miui.ui.version.name` system property) and guide users to: Settings > Apps > Manage Apps > [App] > Autostart.
 
 **Realme / OPPO / ColorOS:**
+
 - "App Quick Freeze" and "Battery Optimization" aggressively suspend background apps.
 - Requires manual whitelisting in: Settings > Battery > App Launch Manager > set to "Manage Manually" with all three toggles enabled (Auto-launch, Secondary launch, Run in background).
 - ColorOS also has "Smart Power Saver" that is more aggressive than stock Doze.
 
 **Vivo / FuntouchOS:**
+
 - "High background power consumption" list blocks background execution entirely for listed apps.
 - Requires: Settings > Battery > Background Power Consumption Management > whitelist the app.
 - Also has "i Manager" that can independently restrict background behavior.
 
 **OnePlus / OxygenOS:**
+
 - Closest to stock Android but still has "Battery Optimization" and "Smart Battery" that can defer or kill background tasks.
 - Less aggressive than MIUI/ColorOS but still requires attention.
 - Whitelist via: Settings > Battery > Battery Optimization > [App] > Don't optimize.
